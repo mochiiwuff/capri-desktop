@@ -28,6 +28,10 @@ public static class CapriInput {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 
   const uint EXTENDED = 1, KEYUP = 2, UNICODE = 4, SCANCODE = 8;
 
@@ -45,6 +49,15 @@ public static class CapriInput {
   }
 
   public static void Move(int x, int y) { SetCursorPos(x, y); }
+
+  // a window to the front (Windows only lets a program that just had the keyboard do it: a tap on Alt does)
+  public static void Focus(long handle) {
+    var h = new IntPtr(handle);
+    if (IsIconic(h)) ShowWindow(h, 9);
+    keybd_event(0x12, 0, 0, UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, UIntPtr.Zero);
+    SetForegroundWindow(h);
+  }
 
   static void Mouse(uint flags, uint data) {
     var i = new INPUT[1];
@@ -132,6 +145,11 @@ while ($true) {
         Start-Sleep -Milliseconds ([int]$r.hold)
         [array]::Reverse($vks)
         foreach ($vk in $vks) { [CapriInput]::Key($vk, $true); Start-Sleep -Milliseconds 20 }
+      }
+      'focus' {
+        # only a program by name that Capri itself lists (messaging.js), never text from a message
+        $p = Get-Process -Name ([string]$r.proc) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+        if ($p) { [CapriInput]::Focus([int64]$p.MainWindowHandle); $reply['found'] = $true } else { $reply['found'] = $false }
       }
       'text' { [CapriInput]::Text($utf8.GetString([Convert]::FromBase64String([string]$r.b64))) }
       default { throw "unknown op $($r.op)" }

@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('host', {
   sttKey: (provider, key) => ipcRenderer.invoke('stt:key', { provider, key }),
   micDevices: (list) => ipcRenderer.send('mic:devices', list),
   agentStart: (task) => ipcRenderer.invoke('agent:start', task),
+  sendMessage: (req) => ipcRenderer.invoke('msg:send', req),
   agentStop: () => ipcRenderer.send('agent:stop'),
   onAgentStatus: on('agent:status'),
   sttFolder: () => ipcRenderer.send('stt:folder'),

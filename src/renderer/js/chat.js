@@ -9,6 +9,7 @@ import { pick, fmt } from './util.js';
 import { ASSISTANT_NAMES } from './lines.js';
 import { parseReminder, parseWhen, clock } from './reminders.js';
 import { Mic } from './mic.js';
+import { parseSend, parseSendTag } from './dm.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
 const KEEP = 60;     // messages she remembers across restarts (memory.json)
@@ -30,7 +31,7 @@ const CLOSE_TAG = /\[\[\s*close\s*:?\s*([^\]]*)\]\]/i; // [[close: AM Music]] at
 const CLOSE_ASK = /\b(close|shut|quit|kill|exit)|ferm|quitt|coupe|arr[êe]t|cierr|cerra|fech|закр|выключ/i;
 // her other tags: [[open: Spotify]], [[music: Bad Bunny]], [[media: next]], [[site: youtube.com]], and in full
 // mode [[do: play the game for me]] (her hands on the PC)
-const TAG = /\[\[\s*(open|music|media|site|do)\s*:\s*([^\]]*)\]\]/i;
+const TAG = /\[\[\s*(open|music|media|site|do|send)\s*:\s*([^\]]*)\]\]/i;
 // "play for me", "joue à ma place"...: in full mode, a job for her hands (behind a button, like her [[do: …]] tag)
 const PLAY_FOR_ME = /\b(joue|jouer|play|juega|jugar|jogue|jogar|играй|играть)\b.*(à ma place|pour moi|for me|por m[ií]|por mim|за меня)/i;
 // "open", "launch", "ouvre", "lance", "abre", "открой"... in any of her languages
@@ -384,7 +385,7 @@ export class Chat {
     const asked = this.agent ? null : this.asked(text);
     if (asked?.kind === 'look') return this.sendLook(text, id);
     if (asked?.kind === 'care') return this.sendCare(asked, id);
-    const early = asked && asked.kind !== 'close' ? this.doNow(asked) : null;
+    const early = asked && !['close', 'do', 'send'].includes(asked.kind) ? this.doNow(asked) : null;
     this.bond?.heard(text); // "sorry": she lets it go
     await Promise.race([this.appsReady, new Promise((r) => setTimeout(r, 1500))]);
     // what she greeted you with (angry, sulking…), in the conversation before your message, so her
@@ -645,6 +646,8 @@ export class Chat {
   // { kind: 'media', action } | { kind: 'music', song } | { kind: 'close', name } | { kind: 'open', text }
   asked(text) {
     const count = text.trim().split(/\s+/).length;
+    const dm = parseSend(text); // "send a message on Discord to Bill saying…": behind a button
+    if (dm) return { kind: 'send', ...dm };
     if (this.reminders) {
       const remind = parseReminder(text);
       if (remind) return { kind: 'remind', ...remind };
@@ -1005,6 +1008,7 @@ export class Chat {
     if (asked?.kind === 'remind') return undefined; // no time said: her answer asks when
     if (asked?.kind === 'close') return this.offerClose(asked.name, answer);
     if (asked?.kind === 'do') return this.offerDo(asked.text, answer);
+    if (asked?.kind === 'send') return this.offerSend(asked, answer);
     if (asked && asked.kind !== 'open') return undefined; // music that didn't work out: nothing more to offer
     const closeTag = tagged(raw);
     if (closeTag) return wanted('close', text) ? this.offerClose(closeTag, answer) : undefined;
@@ -1012,6 +1016,7 @@ export class Chat {
     if (!tag) return undefined;
     const kind = tag[1].toLowerCase();
     const value = tag[2].trim();
+    if (kind === 'send') return /discord/i.test(text) ? this.offerSend(parseSendTag(value), answer) : undefined; // behind a button, always
     if (kind === 'do') return value && this.pcFull ? this.offerDo(value, answer) : undefined; // behind a button, always
     if (!value || !wanted(kind, text)) return undefined;
     if (kind === 'media') return MEDIA_ACTIONS.has(value.toLowerCase()) ? this.media(value.toLowerCase(), answer) : undefined;
@@ -1107,6 +1112,33 @@ export class Chat {
     return best?.app.name || null;
   }
 
+  // ---------- messages sent for you (main.js, messaging.js) ----------
+
+  // "Send Bill a message on Discord": what and to whom shown in full, and nothing is sent until you click.
+  offerSend(dm, answer) {
+    const { t } = this;
+    if (!this.open || this.turn || !dm) return;
+    this.panel.stream(`${answer}\n${fmt(t.dm.to, { name: dm.name, text: dm.text })}`, { done: true });
+    this.panel.setActions(
+      [{ id: 'send', label: fmt(t.dm.send, { name: dm.name }), primary: true }, { id: 'no', label: t.no }],
+      (id) => (id === 'send' ? this.sendDm(dm) : this.panel.setActions([])),
+    );
+  }
+
+  async sendDm(dm) {
+    const { t, panel } = this;
+    panel.setActions([]);
+    panel.stream(t.dm.sending, { done: true });
+    const res = await this.host.sendMessage(dm);
+    if (!this.open) return;
+    const line = res.ok ? fmt(t.dm.sent, { name: dm.name })
+      : res.code === 'wrong' ? fmt(t.dm.wrong, { name: dm.name, title: res.title || '…' })
+        : t.dm[res.code] || `${t.dm.failed} ${res.error || res.code}`;
+    panel.setFace(res.ok ? 'laugh' : 'aside');
+    panel.stream(line, { done: true });
+    this.remember({ role: 'assistant', content: line });
+  }
+
   // ---------- her hands on the PC (full mode; main.js, agent.js) ----------
 
   // Something to do with the mouse and keyboard: nothing happens until you click.
@@ -1197,6 +1229,7 @@ export class Chat {
     const lines = [
       'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
     ];
+    lines.push('When the user asks you to send a message to someone on Discord: say in a few words that you will, and end your answer with [[send: discord | NAME | MESSAGE]], NAME being who to write to and MESSAGE the exact words to send, in their words. They get a button showing it, so never say it is already sent.');
     if (this.apps.length) {
       const open = this.apps.map(({ name, label }) => (label && label !== name ? `${name} (${label})` : name)).join(', ');
       lines.push(`You can also close an app that's open, only when they ask you to: end your answer with [[close: NAME]], NAME being the exact name from this list (the part before the parentheses). They get a button to confirm it. Apps open right now: ${open}.`);

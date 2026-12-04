@@ -19,6 +19,7 @@ const ollama = require('./ollama');
 const setup = require('./setup');
 const stt = require('./stt');
 const agent = require('./agent');
+const messaging = require('./messaging');
 const { Input } = require('./pcinput');
 const apps = require('./apps');
 const system = require('./system');
@@ -51,6 +52,7 @@ let windowWatch = null;
 // the watcher only speaks when something changes: the overlay asks for this when it (re)loads
 let lastWindows = null;
 let pcRun = null;    // the thing she is doing on the PC for you: { abort, task } (agent.js)
+let messageBusy = false; // a message is being sent for you (messaging.js)
 let pcInput = null;  // her hands (pcinput.js), started with the first thing
 let micDevices = []; // the microphones, as her window last listed them: [{ id, label }]
 let micKey = null;   // the shortcut registered for her ears
@@ -991,6 +993,28 @@ function registerIpc() {
   ipcMain.on('stt:folder', openWhisperFolder);
   ipcMain.handle('agent:start', (_e, task) => startAgent(task));
   ipcMain.on('agent:stop', stopAgent);
+  // a message sent for you in a chat app (messaging.js), behind a button in her chat
+  ipcMain.handle('msg:send', async (_e, req) => {
+    if (process.platform !== 'win32') return { ok: false, code: 'unsupported' };
+    if (pcRun || messageBusy) return { ok: false, code: 'busy' };
+    const { app: chatApp, name, text } = req || {};
+    messageBusy = true;
+    const input = new Input();
+    try {
+      return await messaging.send({ app: chatApp, name, text }, {
+        input,
+        launchApp: async (wanted) => {
+          const item = await launch.find(wanted).catch(() => null);
+          if (item) await launch.launch(item).catch(() => {});
+        },
+      });
+    } catch (err) {
+      return { ok: false, code: 'failed', error: err.message };
+    } finally {
+      input.stop();
+      messageBusy = false;
+    }
+  });
   // the microphones her window can see (it alone can list them): for her menu's Microphone source
   ipcMain.on('mic:devices', (_e, list) => {
     if (!Array.isArray(list)) return;

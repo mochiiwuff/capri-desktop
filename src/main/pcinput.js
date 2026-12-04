@@ -116,6 +116,11 @@ class Input {
     return this.call({ op: 'keys', vks, hold });
   }
 
+  // Brings the window of a program to the front: { found }
+  focus(proc) {
+    return this.call({ op: 'focus', proc });
+  }
+
   type(text) {
     return this.call({ op: 'text', b64: Buffer.from(String(text), 'utf8').toString('base64') });
   }
