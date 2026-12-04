@@ -71,5 +71,13 @@ contextBridge.exposeInMainWorld('host', {
   screenshot: () => ipcRenderer.invoke('files:screenshot'),
   webSearch: (query) => ipcRenderer.invoke('web:search', query),
   openSite: (address) => ipcRenderer.invoke('apps:site', address),
+  sttInfo: () => ipcRenderer.invoke('stt:info'),
+  sttTranscribe: (audio, opts) => ipcRenderer.invoke('stt:transcribe', audio, opts),
+  sttKey: (provider, key) => ipcRenderer.invoke('stt:key', { provider, key }),
+  micDevices: (list) => ipcRenderer.send('mic:devices', list),
+  agentStart: (task) => ipcRenderer.invoke('agent:start', task),
+  agentStop: () => ipcRenderer.send('agent:stop'),
+  onAgentStatus: on('agent:status'),
+  sttFolder: () => ipcRenderer.send('stt:folder'),
   focusOverlay: (on) => ipcRenderer.send('overlay:focus', Boolean(on)),
 });

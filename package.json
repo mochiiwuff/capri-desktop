@@ -18,6 +18,8 @@
     "hooks:agy:uninstall": "node scripts/install-hooks-agy.js --uninstall",
     "check:llm": "node scripts/check-llm.js",
     "test:hooks": "node --test tests/hooks.test.js",
+    "test:mic": "node --test tests/mic.test.js",
+    "test:pc": "node --test tests/pcsafety.test.js tests/agent.test.js",
     "dist": "electron-builder --win"
   },
   "keywords": [

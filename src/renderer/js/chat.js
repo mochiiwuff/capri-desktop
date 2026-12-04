@@ -8,6 +8,7 @@
 import { pick, fmt } from './util.js';
 import { ASSISTANT_NAMES } from './lines.js';
 import { parseReminder, parseWhen, clock } from './reminders.js';
+import { Mic } from './mic.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
 const KEEP = 60;     // messages she remembers across restarts (memory.json)
@@ -27,8 +28,11 @@ const LOADING_AFTER_MS = 5000;
 const CLOSE_TAG = /\[\[\s*close\s*:?\s*([^\]]*)\]\]/i; // [[close: AM Music]] at the end of her answer
 // "close", "shut down", "ferme", "quitte", "cierra", "fecha", "закрой"... in any of her languages
 const CLOSE_ASK = /\b(close|shut|quit|kill|exit)|ferm|quitt|coupe|arr[êe]t|cierr|cerra|fech|закр|выключ/i;
-// her other tags: [[open: Spotify]], [[music: Bad Bunny]], [[media: next]], [[site: youtube.com]]
-const TAG = /\[\[\s*(open|music|media|site)\s*:\s*([^\]]*)\]\]/i;
+// her other tags: [[open: Spotify]], [[music: Bad Bunny]], [[media: next]], [[site: youtube.com]], and in full
+// mode [[do: play the game for me]] (her hands on the PC)
+const TAG = /\[\[\s*(open|music|media|site|do)\s*:\s*([^\]]*)\]\]/i;
+// "play for me", "joue à ma place"...: in full mode, a job for her hands (behind a button, like her [[do: …]] tag)
+const PLAY_FOR_ME = /\b(joue|jouer|play|juega|jugar|jogue|jogar|играй|играть)\b.*(à ma place|pour moi|for me|por m[ií]|por mim|за меня)/i;
 // "open", "launch", "ouvre", "lance", "abre", "открой"... in any of her languages
 const OPEN_ASK = /\b(open|launch|start|run)\b|ouvr|lance|démarre|abre|abrir|inicia|ejecuta|executa|открой|запусти/i;
 // what to do with the music playing, said plainly (only when it's about music, or said in a few words)
@@ -252,7 +256,13 @@ export class Chat {
     this.jealousy = null;  // and how she takes your other AIs
     this.onMessage = null; // () => void: you said something to her
     this.waitingWhen = null; // a reminder you asked for without saying when: { text, until }
+    this.onVoiceSetup = null;  // () => void: she has no way to transcribe yet (setup.js)
+    this.pcFull = false;       // full mode: she can act on the PC (her menu's PC control)
+    this.mic = new Mic();
+    this.listening = false;    // her ears are open
+    this.hearing = false;      // what you said is being turned into text
     host.onChatDelta(({ id, text }) => this.onDelta(id, text));
+    host.onAgentStatus((status) => this.onPc(status));
   }
 
   get t() {
@@ -270,6 +280,7 @@ export class Chat {
       await capri.unstow();
     }
     capri.wake();
+    this.pcFull = (await host.getConfig()).pcMode === 'full';
     const status = await host.chatStatus();
     if (!status.ok && this.onSetup) {
       this.onSetup(status); // nothing to talk with yet: she sets it up with you, with buttons (setup.js)
@@ -326,7 +337,11 @@ export class Chat {
         close: t.close,
         noteTag: t.noteTag,
         note: status.local ? t.note : t.noteCloud,
+        mic: Mic.supported ? t.mic : null, // her ears: the button and the picker
       },
+      onMic: () => this.toggleMic(),
+      onDevice: (id) => this.host.setConfig({ micId: id }),
+      onDevices: () => this.loadDevices(true),
       onSend: (text) => this.send(text),
       onLeave: () => this.close(),
       hold: null,
@@ -336,6 +351,7 @@ export class Chat {
       return;
     }
     this.open = true;
+    if (Mic.supported) this.loadDevices();
     setTimeout(() => this.panel.chatInput.focus(), 150); // once the overlay has the keyboard
     capri.perform('hop');
     capri.nextMove = capri.nextGaze = performance.now() + STAY_MS;
@@ -344,6 +360,7 @@ export class Chat {
   close() {
     if (!this.open) return;
     this.open = false;
+    this.mic.cancel(); // the microphone is only ever open while she listens
     if (this.turn) this.host.chatStop(this.turn);
     this.turn = 0;
     this.host.focusOverlay(false);
@@ -501,6 +518,118 @@ export class Chat {
     return say(answer, mood(answer));
   }
 
+  // ---------- her ears ----------
+
+  // The microphones in her picker, the one you chose selected. ask: a name is needed (Windows gives
+  // none before the app was allowed once), which opens the mic for an instant.
+  async loadDevices(ask = false) {
+    const list = await this.mic.devices({ ask }).catch(() => []);
+    if (!this.open) return;
+    const { micId } = await this.host.getConfig();
+    const named = list.map((d) => (d.id === '' ? { ...d, label: `${this.t.mic.defaultMic}${d.label && !/^(default|mic \d+)/i.test(d.label) ? ` (${d.label})` : ''}` } : d));
+    // a chosen one that's gone: back to the default (what record() does too)
+    this.panel.setDevices(named, named.some((d) => d.id === micId) ? micId : '');
+  }
+
+  // Said out loud: the mic opens until you stop talking (or click again), then what you said is sent
+  // to her, or lands in the text box (micAuto, in her menu).
+  async toggleMic() {
+    if (this.listening) return this.mic.stop();
+    if (this.hearing || this.turn || !this.open) return;
+    const { t, panel, host } = this;
+    const [cfg, info] = await Promise.all([host.getConfig(), host.sttInfo()]);
+    const engine = cfg.sttEngine || 'auto';
+    const ready = engine === 'local' ? info.local : engine === 'online' ? Boolean(info.online) : info.local || info.online;
+    if (!ready) return this.micHelp(t.mic.need);
+    this.listening = true;
+    panel.setMic('listening');
+    panel.setHint(t.mic.listening);
+    let result;
+    try {
+      result = await this.mic.record({ deviceId: cfg.micId || '', onLevel: (level) => panel.setLevel(level) });
+    } catch (err) {
+      this.listening = false;
+      panel.setMic('idle');
+      panel.setHint(null);
+      const why = err.name === 'NotAllowedError' || err.name === 'SecurityError' ? t.mic.denied
+        : err.name === 'NotFoundError' ? t.mic.none : err.name === 'NotReadableError' ? t.mic.busy : `${t.mic.failed} ${err.message}`;
+      panel.stream(why, { done: true });
+      return undefined;
+    }
+    this.listening = false;
+    if (!this.open) return undefined;
+    if (!result.wav) {
+      panel.setMic('idle');
+      this.hint(result.reason === 'lost' ? t.mic.lost : t.mic.nothing);
+      return undefined;
+    }
+    this.hearing = true;
+    panel.setMic('busy');
+    panel.setHint(t.mic.thinking);
+    const res = await host.sttTranscribe(result.wav, { engine, lang: this.brain.lang }).catch((err) => ({ ok: false, error: err.message }));
+    this.hearing = false;
+    if (!this.open) return undefined;
+    panel.setMic('idle');
+    if (!res.ok) {
+      panel.setHint(null);
+      if (res.code === 'nostt' || res.code === 'nolocal') return this.micHelp(t.mic.need);
+      if (res.code === 'nokey') {
+        panel.stream(`${t.mic.badKey} ${res.error}`, { done: true });
+        return this.micHelp(null); // the key to change
+      }
+      panel.stream(`${t.mic.failed} ${res.error}`, { done: true });
+      return undefined;
+    }
+    if (!res.text) {
+      this.hint(t.mic.nothing);
+      return undefined;
+    }
+    panel.setHint(null);
+    panel.chatInput.value = '';
+    if (cfg.micAuto === false) {
+      panel.chatInput.value = res.text;
+      panel.chatInput.focus();
+      return undefined;
+    }
+    return this.send(res.text);
+  }
+
+  // From her shortcut, or her name heard: her chat opens (she comes out of her biochip if she's put
+  // away) and her ears with it; the shortcut again stops listening.
+  async listen() {
+    if (this.listening) return this.mic.stop();
+    await this.start();
+    if (this.open && !this.listening && !this.hearing && !this.turn) await this.toggleMic();
+    return undefined;
+  }
+
+  // What was said after her name ("Capri, open Spotify"): straight to her, as if you had typed it.
+  async submit(text) {
+    await this.start();
+    if (this.open) await this.send(text);
+  }
+
+  // a status in the text box for a few seconds
+  hint(text) {
+    this.panel.setHint(text);
+    setTimeout(() => this.open && !this.listening && !this.hearing && this.panel.setHint(null), 3500);
+  }
+
+  // She can't transcribe yet (or it failed): a button to set it up
+  micHelp(line) {
+    const { t, panel } = this;
+    if (line) panel.stream(line, { done: true });
+    panel.setHint(null);
+    panel.setActions(
+      [{ id: 'voice', label: t.mic.setupBtn, primary: true }, { id: 'no', label: t.no }],
+      (id) => {
+        if (id !== 'voice') return panel.setActions([]);
+        panel.hide(); // her chat holds off her guide's panels: it goes first
+        return this.onVoiceSetup?.();
+      },
+    );
+  }
+
   // an answer of hers, kept with your message before it
   remember(message) {
     this.history.push(message);
@@ -549,6 +678,7 @@ export class Chat {
     if (video) return { kind: 'youtube', song: songOf(video) };
     const app = this.askedToClose(text);
     if (app) return { kind: 'close', name: app };
+    if (this.pcFull && PLAY_FOR_ME.test(text)) return { kind: 'do', text };
     if (GAME_ASK.test(text) && count <= 8) return { kind: 'open', text };
     const start = MUSIC_START.exec(text.trim())?.[1];
     if (start && !HER_PICK.test(start)) return { kind: 'play', song: songOf(start.replace(/[\s.!?]+$/, '')) };
@@ -874,6 +1004,7 @@ export class Chat {
     if (done) return this.addLine(answer, done.line, done.face);
     if (asked?.kind === 'remind') return undefined; // no time said: her answer asks when
     if (asked?.kind === 'close') return this.offerClose(asked.name, answer);
+    if (asked?.kind === 'do') return this.offerDo(asked.text, answer);
     if (asked && asked.kind !== 'open') return undefined; // music that didn't work out: nothing more to offer
     const closeTag = tagged(raw);
     if (closeTag) return wanted('close', text) ? this.offerClose(closeTag, answer) : undefined;
@@ -881,6 +1012,7 @@ export class Chat {
     if (!tag) return undefined;
     const kind = tag[1].toLowerCase();
     const value = tag[2].trim();
+    if (kind === 'do') return value && this.pcFull ? this.offerDo(value, answer) : undefined; // behind a button, always
     if (!value || !wanted(kind, text)) return undefined;
     if (kind === 'media') return MEDIA_ACTIONS.has(value.toLowerCase()) ? this.media(value.toLowerCase(), answer) : undefined;
     // a song she picked: on YouTube, the right video (on Spotify if that's what you said)
@@ -975,6 +1107,50 @@ export class Chat {
     return best?.app.name || null;
   }
 
+  // ---------- her hands on the PC (full mode; main.js, agent.js) ----------
+
+  // Something to do with the mouse and keyboard: nothing happens until you click.
+  offerDo(task, answer) {
+    const { t } = this;
+    if (!this.open || this.turn) return;
+    this.panel.setActions(
+      [{ id: 'go', label: t.hands.go, primary: true }, { id: 'no', label: t.no }],
+      (id) => (id === 'go' ? this.startPc(task) : this.panel.setActions([])),
+    );
+  }
+
+  async startPc(task) {
+    const { t, panel } = this;
+    panel.setActions([]);
+    const res = await this.host.agentStart(task);
+    if (!res.ok) {
+      panel.stream(t.hands[res.code] || `${t.hands.error} ${res.code}`, { done: true });
+      return;
+    }
+    panel.hide(); // out of her way: she works, with a line over her head
+  }
+
+  // What she is doing (main.js), and how it ended
+  onPc(status) {
+    const { t, panel } = this;
+    if (status.phase !== 'end') {
+      panel.setTicker({ verb: t.hands.working, target: status.text || status.task || '' });
+      return;
+    }
+    panel.setTicker(null);
+    const o = status.outcome;
+    const detail = status.summary ? `${o === 'fail' ? t.hands.failed : o === 'ask' ? t.hands.ask : o === 'error' ? t.hands.error : ''} ${status.summary}`.trim() : '';
+    const line = { done: t.hands.done, stopped: t.hands.stopped, money: t.hands.money, keys: t.hands.keys, moved: t.hands.moved, limit: t.hands.limit, fail: t.hands.failed, ask: t.hands.ask, error: t.hands.error }[o] || t.hands.error;
+    this.capri.wake();
+    panel.say({
+      kind: 'info',
+      face: o === 'done' ? 'laugh' : o === 'money' ? 'wide' : 'aside',
+      line: o === 'fail' || o === 'ask' || o === 'error' ? detail || line : line,
+      quote: o === 'done' && status.summary ? status.summary : null,
+      hold: 9000,
+    });
+  }
+
   // She was asked to close an app: a button with its name, and nothing happens until you click it.
   async offerClose(wanted, answer) {
     const { t } = this;
@@ -1019,7 +1195,7 @@ export class Chat {
   // What she can do on the PC when you ask (Windows), and nothing else.
   powers() {
     const lines = [
-      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags.',
+      'Only when the user asks you to open an app, a game, a file or folder on their desktop, or a folder like Downloads, to play music, to control the music playing, or to open a website: say in a few words that you will, and end your answer with one tag: [[open: NAME]], [[music: ARTIST - SONG]] (it plays on YouTube; if they did not say which song, pick one that fits), [[media: ACTION]] (ACTION: pause, play, next, previous, volup, voldown or mute), or [[site: ADDRESS]]. Some of these get a button to confirm, so never say it is already done. Any other time, write no tag at all: there are no other tags than the ones listed here.',
     ];
     if (this.apps.length) {
       const open = this.apps.map(({ name, label }) => (label && label !== name ? `${name} (${label})` : name)).join(', ');
@@ -1032,7 +1208,11 @@ export class Chat {
     }
     lines.push('Your system also searches the user\'s files when they ask you to find one, searches the web when they ask, takes screenshots, and starts Roblox games by name: what it did shows under your answer, so never make up file names or results.');
     lines.push('When the user asks in plain words, your system also takes care of their PC (a reply of yours with buttons comes from it): what slows it down, freeing space, what starts with Windows, updating their apps, duplicate photos, where the sound comes out (headset or speakers), their microphone, Wi-Fi and Bluetooth, ejecting a USB stick, the screen\'s brightness, clipping or recording a game, a window lost off screen or moved to the other screen, setups (their apps and windows kept by name and opened again), game mode, and why the internet is down. If they ask what you can do on their PC, tell them they can just ask you that.');
-    lines.push('Apart from that, you can\'t see the user\'s screen or files, and you can\'t touch anything else on their PC: if asked, say plainly that you can\'t, in character, and don\'t pretend to.');
+    if (this.pcFull) {
+      lines.push('You are in full mode: you CAN see the user\'s screen and use their mouse and keyboard, but only through one tag. When they ask you to do something on the PC for them (click, type, fill in, play a game for them), say in a few words that you will, and end your answer with [[do: TASK]], TASK being what to do in their words. They get a button to confirm it, so never say it is already done. You NEVER spend real money, nor enter payment details: if asked to buy, pay or subscribe to anything, refuse plainly. You cannot do anything else on the PC (settings, files).');
+    } else {
+      lines.push('Apart from that, you can\'t see the user\'s screen or files, and you can\'t touch anything else on their PC (settings, files): if asked, say plainly that you can\'t, in character, and don\'t pretend to. If they ask you to play or click for them, say you are in simple mode (apps and music only) and they can switch you to full mode in your menu, PC control.');
+    }
     return lines;
   }
 

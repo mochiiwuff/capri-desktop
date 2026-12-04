@@ -215,6 +215,24 @@ async function chat(id, cfg, { model, messages }, onDelta, signal) {
   return openaiChat(p, { model, messages }, onDelta, signal);
 }
 
+// One answer to messages that carry pictures (her eyes, agent.js): OpenAI-style content with image_url,
+// not streamed. Only the servers that speak that (Gemini, OpenAI, OpenRouter, Groq, custom…).
+async function visionChat(id, cfg, { model, messages }, signal) {
+  const p = endpoint(id, cfg);
+  if (p.kind) throw Object.assign(new Error('this AI cannot look at the screen'), { code: 'novision' });
+  if (!p.url) throw Object.assign(new Error('no address set for this server'), { code: 'nourl' });
+  if (p.env && !p.key) throw Object.assign(new Error(`no API key (or ${p.env})`), { code: 'nokey' });
+  const res = await fetch(`${p.url}/chat/completions`, {
+    method: 'POST',
+    headers: headers(p.key),
+    body: JSON.stringify({ model, messages, temperature: 0.2, stream: false }),
+    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(60000)]),
+  });
+  if (!res.ok) throw await failure(res);
+  const body = await res.json();
+  return body.choices?.[0]?.message?.content || '';
+}
+
 // Whether her answers stay on this PC: a server on this machine (and with Ollama, not a cloud model).
 function isLocal(id, cfg, model) {
   if (id === 'ollama') {
@@ -224,4 +242,4 @@ function isLocal(id, cfg, model) {
   return Boolean(PROVIDERS[id].local);
 }
 
-module.exports = { isLocal, PROVIDERS, CLAUDE_MODES, models, warm, chat, resetClaude, isChatSession, claudeMemory, restoreClaude };
+module.exports = { isLocal, PROVIDERS, CLAUDE_MODES, models, warm, chat, visionChat, resetClaude, isChatSession, claudeMemory, restoreClaude };

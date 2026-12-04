@@ -53,6 +53,7 @@ export class Panel {
     this.onChar = null;    // (mood) => void, for the voice blips
     this.onTalk = null;    // (talking: boolean) => void
     this.suspended = false;
+    this.lastSaid = performance.now();
     this.tickerAction = null;
     this.tickerShownAt = 0;
     this.tickerTimer = null;
@@ -64,6 +65,15 @@ export class Panel {
     this.chatSend = panel.querySelector('.panel__send');
     this.chatClose = panel.querySelector('.panel__close');
     this.note = panel.querySelector('.panel__note');
+    // her ears (mic.js): the button, and the row with the microphone picker and the level
+    this.micBtn = panel.querySelector('.panel__micbtn');
+    this.micRow = panel.querySelector('.panel__mic');
+    this.micDevice = panel.querySelector('.panel__device');
+    this.micLevel = panel.querySelector('.panel__level i');
+    this.micList = panel.querySelector('.panel__devices');
+    this.micRow.addEventListener('click', (e) => e.stopPropagation());
+    this.micBtn.addEventListener('click', () => this.current?.onMic?.());
+    this.micDevice.addEventListener('click', () => this.toggleDevices());
     this.chatForm.addEventListener('click', (e) => e.stopPropagation());
     this.chatForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -105,6 +115,7 @@ export class Panel {
   // progress: a bar under the line, 0..1 (a download)
   // onLeave: () => void, when this message goes (closed, timed out or replaced)
   say(msg) {
+    this.lastSaid = performance.now(); // for her shrinking when she hasn't spoken in a while
     const cur = this.current;
     // don't step on something more important that just appeared (one step of her guide follows another)
     const steps = cur?.guide && msg.guide;
@@ -279,6 +290,16 @@ export class Panel {
     this.line.classList.remove('is-streaming');
     this.chatForm.hidden = !chat;
     this.note.hidden = !chat?.note;
+    this.micBtn.hidden = this.micRow.hidden = !chat?.mic;
+    this.closeDevices();
+    this.setMic('idle');
+    if (chat?.mic) {
+      this.micLabels = chat.mic;
+      this.micBtn.setAttribute('aria-label', chat.mic.start);
+      this.micBtn.title = chat.mic.start;
+      this.micDevice.setAttribute('aria-label', chat.mic.device);
+      this.micDevice.title = chat.mic.device;
+    }
     if (!chat) return;
     this.chatInput.type = chat.secret ? 'password' : 'text';
     this.chatInput.placeholder = chat.placeholder;
@@ -366,10 +387,76 @@ export class Panel {
     this.line.classList.add('is-glitching');
   }
 
+  // Her ears: 'idle', 'listening' (the button stops it) or 'busy' (transcribing, or she's answering).
+  setMic(state) {
+    const listening = state === 'listening';
+    this.micBtn.classList.toggle('is-listening', listening);
+    this.micBtn.setAttribute('aria-pressed', String(listening));
+    this.micBtn.disabled = state === 'busy';
+    this.micDevice.disabled = listening || state === 'busy';
+    const label = this.micLabels?.[listening ? 'stop' : 'start'];
+    if (label) {
+      this.micBtn.setAttribute('aria-label', label);
+      this.micBtn.title = label;
+    }
+    if (!listening) this.setLevel(0);
+  }
+
+  // 0..~0.3, the loudness of the microphone, as a bar
+  setLevel(level) {
+    this.micLevel.style.setProperty('--level', String(Math.min(1, level * 5)));
+  }
+
+  // What the placeholder of the text box says while she listens or transcribes (null: her usual one)
+  // (also on the picker's row, where it isn't cut short by the buttons)
+  setHint(text) {
+    const usual = this.current?.chat?.placeholder || '';
+    this.chatInput.placeholder = text || usual;
+    this.micDevice.textContent = text || this.deviceLabel || '';
+    this.micDevice.classList.toggle('is-status', Boolean(text));
+  }
+
+  // The microphones, [{ id, label }], and the one in use (id, '' = the default one)
+  setDevices(list, selected = '') {
+    this.devices = list;
+    const wanted = list.find((d) => d.id === selected) || list.find((d) => d.id === '') || list[0];
+    this.deviceLabel = wanted?.label || this.micLabels?.none || '';
+    if (!this.micDevice.classList.contains('is-status')) this.micDevice.textContent = this.deviceLabel;
+    this.micList.replaceChildren(...list.map((d) => {
+      const item = document.createElement('li');
+      item.setAttribute('role', 'option');
+      item.textContent = d.label;
+      item.dataset.id = d.id;
+      item.setAttribute('aria-selected', String(d === wanted));
+      item.addEventListener('click', () => {
+        this.closeDevices();
+        this.setDevices(list, d.id);
+        this.current?.onDevice?.(d.id);
+      });
+      return item;
+    }));
+  }
+
+  toggleDevices() {
+    if (this.micList.hidden) {
+      this.micList.hidden = false;
+      this.micDevice.setAttribute('aria-expanded', 'true');
+      this.current?.onDevices?.(); // refreshed: one may have been plugged in since
+    } else {
+      this.closeDevices();
+    }
+  }
+
+  closeDevices() {
+    this.micList.hidden = true;
+    this.micDevice.setAttribute('aria-expanded', 'false');
+  }
+
   // While she answers you can't send another.
   setChatBusy(busy) {
     this.chatInput.disabled = busy;
     this.chatSend.disabled = busy;
+    if (this.micLabels && !this.micBtn.hidden && !this.micBtn.classList.contains('is-listening')) this.micBtn.disabled = busy;
     if (!busy && this.current?.chat) this.chatInput.focus();
   }
 
@@ -429,6 +516,7 @@ export class Panel {
   }
 
   hide() {
+    this.lastSaid = performance.now();
     clearTimeout(this.hideTimer);
     clearInterval(this.decodeTimer);
     this.stopStream();
