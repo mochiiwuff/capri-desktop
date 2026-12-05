@@ -40,9 +40,15 @@
           <div class="panel__actions" hidden></div>
           <form class="panel__chat" hidden autocomplete="off">
             <input class="panel__input" type="text" maxlength="500" spellcheck="false">
+            <button class="panel__action panel__micbtn" type="button" hidden aria-pressed="false"></button>
             <button class="panel__action is-primary panel__send" type="submit"></button>
             <button class="panel__action panel__close" type="button">✕</button>
           </form>
+          <div class="panel__mic" hidden>
+            <button class="panel__device" type="button" aria-haspopup="listbox" aria-expanded="false"></button>
+            <span class="panel__level" aria-hidden="true"><i></i></span>
+            <ul class="panel__devices" role="listbox" hidden></ul>
+          </div>
           <p class="panel__note" hidden></p>
         </div>
       </div>

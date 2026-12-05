@@ -953,3 +953,113 @@ html[data-motion='reduced'] .panel__line.is-glitching,
 html[data-motion='reduced'] .panel[data-kind='alert'] .panel__state {
   animation: none !important;
 }
+
+/* her ears: the mic button next to the text box, and the picker row under it */
+.panel__micbtn {
+  position: relative;
+  width: 34px;
+  padding: 0;
+  font-size: 0;
+}
+
+.panel__micbtn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 18'%3E%3Crect x='4' y='0' width='6' height='11' rx='3'/%3E%3Cpath d='M1 8a6 6 0 0 0 12 0M7 14v4' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 18'%3E%3Crect x='4' y='0' width='6' height='11' rx='3'/%3E%3Cpath d='M1 8a6 6 0 0 0 12 0M7 14v4' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.panel__micbtn.is-listening {
+  background: var(--accent);
+  color: var(--ink);
+  animation: blink 900ms steps(2, jump-none) infinite;
+}
+
+.panel__mic {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+}
+
+.panel__device {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  background: var(--ink-2);
+  color: var(--paper-2, var(--paper));
+  font-family: var(--font-mono);
+  font-size: var(--text-data);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.panel__device:disabled {
+  color: var(--paper-3);
+  cursor: default;
+}
+
+.panel__level {
+  flex: none;
+  width: 56px;
+  height: 4px;
+  background: var(--ink-2);
+}
+
+.panel__level i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transform: scaleX(var(--level, 0));
+  transition: transform 80ms linear;
+}
+
+.panel__devices {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  z-index: 2;
+  max-height: 150px;
+  margin: 0 0 4px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--ink);
+  border: 1px solid var(--accent);
+}
+
+.panel__devices li {
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-data);
+  color: var(--paper);
+  cursor: pointer;
+}
+
+.panel__devices li:hover,
+.panel__devices li[aria-selected='true'] {
+  background: var(--ink-2);
+  color: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel__micbtn.is-listening { animation: none; }
+  .panel__level i { transition: none; }
+}
+
+.panel__device.is-status {
+  color: var(--accent);
+}

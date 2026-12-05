@@ -10,6 +10,7 @@ const { spawn, execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { app, shell } = require('electron');
 const { powershell } = require('./apps');
+const videos = require('./video');
 
 const WIN = process.platform === 'win32';
 // not things to open from a chat: uninstallers, help pages and the like
@@ -258,6 +259,23 @@ async function youtube(query) {
   return { title: video?.title || null };
 }
 
+// "The latest video of Bob Lennon", "episode 6 of ARK by Furious Jumper" (video.js): that video, opened in
+// your browser. { title } of it, or { title: null } when none matched (then the search itself opens).
+async function watch(req) {
+  const clip = (s, n) => String(s || '').trim().slice(0, n);
+  const ask = { channel: clip(req?.channel, 80), series: clip(req?.series, 120), latest: Boolean(req?.latest), episode: Math.max(0, Math.min(999, Number(req?.episode) || 0)) };
+  if (!ask.channel && !ask.series) return null;
+  let video = null;
+  try {
+    video = await videos.find(ask);
+  } catch {
+    // offline or YouTube changed its page
+  }
+  const q = [ask.series, ask.channel, ask.episode ? `episode ${ask.episode}` : ''].filter(Boolean).join(' ');
+  await shell.openExternal(video ? `https://www.youtube.com/watch?v=${video.id}` : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
+  return { title: video?.title || null };
+}
+
 // A Roblox game by its name ("steal a brain rot"): the first one Roblox's own search gives, started
 // straight in the Roblox app through its roblox:// link, or its page in the browser without the app.
 // { name, app } of what it started, { name: null } if Roblox found nothing.
@@ -298,4 +316,4 @@ async function site(address) {
   return true;
 }
 
-module.exports = { launchables, match, find, launch, media, music, youtube, roblox, site, siteUrl, risky };
+module.exports = { launchables, match, find, launch, media, music, youtube, watch, roblox, site, siteUrl, risky };

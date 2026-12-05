@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const {
   app, BrowserWindow, Tray, Menu, ipcMain, screen, protocol, net, shell, globalShortcut, nativeImage,
-  clipboard, ClipboardItem, dialog, powerMonitor, desktopCapturer,
+  clipboard, ClipboardItem, dialog, powerMonitor, session, desktopCapturer,
 } = require('electron');
 const { randomUUID } = require('node:crypto');
 
@@ -17,6 +17,10 @@ const { startWindowWatch } = require('./windows');
 const llm = require('./llm');
 const ollama = require('./ollama');
 const setup = require('./setup');
+const stt = require('./stt');
+const agent = require('./agent');
+const messaging = require('./messaging');
+const { Input } = require('./pcinput');
 const apps = require('./apps');
 const system = require('./system');
 const launch = require('./launch');
@@ -32,6 +36,9 @@ const PORT = Number(process.env.CAPRI_PORT) || 47823;
 const SOUND_EXT = /\.(mp3|wav|ogg|m4a)$/i;
 
 const OLLAMA_SITE = 'https://ollama.com';
+// the shortcuts and the delays her Microphone menu offers (the shortcut can be any Electron accelerator in config.json)
+const MIC_KEYS = ['', 'Control+Alt+V', 'Control+Alt+Space', 'Control+Shift+Space', 'F9', 'F10'];
+const IDLE_MINUTES = [0, 1, 2, 5, 10, 30];
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'capri', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -44,6 +51,11 @@ let demoTimer = null;
 let windowWatch = null;
 // the watcher only speaks when something changes: the overlay asks for this when it (re)loads
 let lastWindows = null;
+let pcRun = null;    // the thing she is doing on the PC for you: { abort, task } (agent.js)
+let messageBusy = false; // a message is being sent for you (messaging.js)
+let pcInput = null;  // her hands (pcinput.js), started with the first thing
+let micDevices = []; // the microphones, as her window last listed them: [{ id, label }]
+let micKey = null;   // the shortcut registered for her ears
 let chatModels = null; // the provider's models, as last seen (null: not reached)
 let chatError = null;  // why not, when the provider said
 let chatErrorCode = null; // 'nokey' or 'nourl': what her setup should ask for
@@ -73,6 +85,110 @@ function forgetChats() {
   llm.resetClaude();
   saveMemory({ history: [], claude: null });
   sendCommand('forget');
+}
+
+// The shortcut that opens her ears, from anywhere (even put away): `micHotkey` in her config.
+function registerMicKey() {
+  if (micKey) globalShortcut.unregister(micKey);
+  micKey = null;
+  const accelerator = config.load().micHotkey;
+  if (!accelerator) return;
+  try {
+    if (globalShortcut.register(accelerator, () => sendCommand('listen'))) micKey = accelerator;
+  } catch {
+    // not a valid shortcut: she just has none
+  }
+}
+
+// ---------- her hands and eyes on the PC (full mode, Windows; agent.js) ----------
+
+// The screen she is on, as a JPEG the AI can read, with where it sits in physical pixels
+async function captureScreen() {
+  const display = targetDisplay();
+  const rect = screen.dipToScreenRect(null, display.bounds);
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: rect.width, height: rect.height } });
+  const source = sources.find((s) => String(s.display_id) === String(display.id)) || sources[0];
+  if (!source) throw new Error('no screen to look at');
+  let image = source.thumbnail;
+  if (rect.width > 1280) image = image.resize({ width: 1280, quality: 'good' });
+  return { b64: image.toJPEG(70).toString('base64'), physW: rect.width, physH: rect.height, originX: rect.x, originY: rect.y };
+}
+
+function sendPc(payload) {
+  if (overlay && !overlay.isDestroyed()) overlay.webContents.send('agent:status', payload);
+}
+
+// Something she was asked to do: runs until it's done, she's stuck, or you stop her (Ctrl+Alt+X, her
+// menu, a click on her ticker). Resolves right away with whether it started; the end comes as a status.
+async function startAgent(task) {
+  const cfg = config.load();
+  if (process.platform !== 'win32') return { ok: false, code: 'unsupported' };
+  if (cfg.pcMode !== 'full') return { ok: false, code: 'simple' };
+  if (pcRun) return { ok: false, code: 'busy' };
+  if (typeof task !== 'string' || !task.trim() || task.length > 500) return { ok: false, code: 'bad' };
+  const full = llmConfig(cfg);
+  if (llm.PROVIDERS[full.provider]?.kind) return { ok: false, code: 'novision' };
+  const model = pickModel(cfg) || cfg.chatModel;
+  if (!model) return { ok: false, code: 'nomodel' };
+
+  pcInput = pcInput || new Input();
+  const abort = new AbortController();
+  pcRun = { abort, task: task.trim() };
+  overlay?.setContentProtection(true); // she is not in what she sees
+  rebuildTray();
+  sendPc({ phase: 'start', task: pcRun.task });
+  agent.run({
+    task: pcRun.task,
+    maxSteps: Math.max(5, Math.min(300, Number(cfg.agentMax) || 80)),
+    watchMouse: cfg.agentWatchMouse !== false,
+    signal: abort.signal,
+    deps: {
+      ask: (messages, signal) => llm.visionChat(full.provider, full, { model, messages }, signal),
+      capture: captureScreen,
+      input: pcInput,
+      title: () => pcInput.title(),
+      emit: sendPc,
+    },
+  }).then((result) => result, (err) => ({ outcome: 'error', summary: err.message, steps: 0 })).then((result) => {
+    pcRun = null;
+    overlay?.setContentProtection(false);
+    pcInput?.stop();
+    pcInput = null;
+    rebuildTray();
+    sendPc({ phase: 'end', ...result });
+  });
+  return { ok: true };
+}
+
+function stopAgent() {
+  pcRun?.abort.abort();
+}
+
+// Switching her to full mode: said plainly first (strings: labels.js)
+async function askFullMode(t) {
+  const { response } = await dialog.showMessageBox({
+    type: 'warning', title: t.pcWarnTitle, message: t.pcWarnTitle, detail: t.pcWarn, buttons: [t.pcWarnOk, t.pcCancel], defaultId: 1, cancelId: 1, noLink: true,
+  });
+  if (response === 0) updateConfig({ pcMode: 'full' });
+  else rebuildTray(); // the radio goes back to where it was
+}
+
+function openWhisperFolder() {
+  fs.mkdirSync(stt.dir(), { recursive: true });
+  shell.openPath(stt.dir());
+}
+
+// Only her own window may use the microphone (and only the mic: nothing else of hers asks for a
+// permission), so any page she'd ever open can't listen.
+function guardPermissions() {
+  const ses = session.defaultSession;
+  const hers = (wc) => !wc || (overlay && wc === overlay.webContents);
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const types = details?.mediaTypes || [];
+    callback(permission === 'media' && hers(wc) && types.length === 1 && types[0] === 'audio');
+  });
+  ses.setPermissionCheckHandler((wc, permission, _origin, details) =>
+    permission === 'media' && hers(wc) && details?.mediaType !== 'video');
 }
 
 // capri://app/...        -> files of this repo
@@ -291,6 +407,7 @@ function updateConfig(patch) {
     fitOverlay(); // the taskbar in her window or not
     windowWatch?.refresh();
   }
+  if ('micHotkey' in patch) registerMicKey();
   const cfg = rendererConfig();
   overlay?.webContents.send('capri:config', cfg);
   rebuildTray();
@@ -318,6 +435,7 @@ function rebuildTray() {
     return new Intl.DateTimeFormat(resolveLang(cfg.lang), sameDay ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(d);
   };
   const cancelReminder = (id) => updateConfig({ reminders: (config.load().reminders || []).filter((r) => r.id !== id) });
+  const sttInfo = stt.info(llmConfig(cfg));
 
   const menu = Menu.buildFromTemplate([
     { label: t.online(PORT), enabled: false },
@@ -347,6 +465,59 @@ function rebuildTray() {
       submenu: [[t.small, 0.45], [t.medium, 0.6], [t.large, 0.8]].map(([label, scale]) => ({
         label, type: 'radio', checked: Math.abs(cfg.scale - scale) < 0.01, click: () => updateConfig({ scale }),
       })),
+    },
+    {
+      label: `${t.pc}: ${cfg.pcMode === 'full' ? t.pcFull : t.pcSimple}`,
+      submenu: [
+        { label: t.pcSimple, type: 'radio', checked: cfg.pcMode !== 'full', click: () => updateConfig({ pcMode: 'simple' }) },
+        { label: t.pcFull, type: 'radio', checked: cfg.pcMode === 'full', click: () => askFullMode(t) },
+        { type: 'separator' },
+        { label: pcRun ? t.pcStop : t.pcIdle, enabled: Boolean(pcRun), click: stopAgent },
+      ],
+    },
+    {
+      label: t.mic,
+      submenu: [
+        {
+          label: t.micSource,
+          submenu: [
+            { label: t.micDefault, type: 'radio', checked: !cfg.micId || !micDevices.some((d) => d.id === cfg.micId), click: () => updateConfig({ micId: '' }) },
+            ...micDevices.filter((d) => d.id !== '').map((d) => ({
+              label: d.label || d.id.slice(0, 20), type: 'radio', checked: d.id === cfg.micId, click: () => updateConfig({ micId: d.id }),
+            })),
+            ...(micDevices.length ? [] : [{ label: t.micNoDevice, enabled: false }]),
+          ],
+        },
+        { type: 'separator' },
+        {
+          label: `${t.micKey}: ${cfg.micHotkey ? cfg.micHotkey.replace('Control', 'Ctrl') : t.micKeyNone}`,
+          submenu: MIC_KEYS.map((accelerator) => ({
+            label: accelerator ? accelerator.replace('Control', 'Ctrl') : t.micKeyNone,
+            type: 'radio',
+            checked: (cfg.micHotkey || '') === accelerator,
+            click: () => updateConfig({ micHotkey: accelerator }),
+          })),
+        },
+        { label: t.micWake, type: 'checkbox', checked: Boolean(cfg.micWake), click: (item) => updateConfig({ micWake: item.checked }) },
+        { label: t.micWakeOnline, type: 'checkbox', checked: Boolean(cfg.wakeOnline), enabled: Boolean(cfg.micWake), click: (item) => updateConfig({ wakeOnline: item.checked }) },
+        {
+          label: t.micIdle,
+          submenu: IDLE_MINUTES.map((n) => ({
+            label: n ? t.micIdleMin.replace('{n}', n) : t.micIdleNever, type: 'radio', checked: (cfg.idleStow || 0) === n, click: () => updateConfig({ idleStow: n }),
+          })),
+        },
+        { type: 'separator' },
+        { label: sttInfo.online ? t.micOnlineOn.replace('{name}', sttInfo.online) : t.micOnlineOff, enabled: false },
+        { label: sttInfo.local ? t.micLocalOn : t.micLocalOff, enabled: false },
+        ...[['auto', t.micEngineAuto], ['online', t.micEngineOnline], ['local', t.micEngineLocal]].map(([engine, label]) => ({
+          label, type: 'radio', checked: (cfg.sttEngine || 'auto') === engine, click: () => updateConfig({ sttEngine: engine }),
+        })),
+        { type: 'separator' },
+        { label: t.micAuto, type: 'checkbox', checked: cfg.micAuto !== false, click: (item) => updateConfig({ micAuto: item.checked }) },
+        { type: 'separator' },
+        { label: t.micSetup, click: () => sendCommand('setupVoice') },
+        { label: t.micFolder, click: openWhisperFolder },
+      ],
     },
     {
       label: t.sound,
@@ -794,6 +965,62 @@ function registerIpc() {
   ipcMain.handle('chat:memory', () => readMemory().history || []);
   ipcMain.on('chat:remember', (_e, history) => Array.isArray(history) && saveMemory({ history }));
   ipcMain.on('chat:ollama', () => shell.openExternal(OLLAMA_SITE));
+  // her ears (stt.js): what can transcribe, what you said as text, a key for it, her whisper folder
+  ipcMain.handle('stt:info', () => stt.info(llmConfig(config.load(true))));
+  ipcMain.handle('stt:transcribe', async (_e, audio, opts) => {
+    if (!(audio instanceof ArrayBuffer || ArrayBuffer.isView(audio))) return { ok: false, error: 'bad audio' };
+    const engine = ['auto', 'online', 'local'].includes(opts?.engine) ? opts.engine : 'auto';
+    const lang = /^[a-z]{2,3}$/.test(opts?.lang) ? opts.lang : 'auto';
+    try {
+      const prompt = opts?.prompt === 'wake' ? 'Capri' : ''; // her name, spelled right, when she's listening for it
+      return { ok: true, text: await stt.transcribe(llmConfig(), audio, { engine, lang, prompt }) };
+    } catch (err) {
+      return { ok: false, error: err.message, code: err.code || null };
+    }
+  });
+  ipcMain.handle('stt:key', async (_e, { provider, key } = {}) => {
+    if (!stt.ONLINE.some((p) => p.id === provider)) return { ok: false, error: 'unknown service' };
+    const clean = String(key || '').trim();
+    if (!clean) return { ok: false, error: 'empty' };
+    try {
+      await stt.checkKey(provider, clean); // her chat stays on whoever it was on: only the key is kept
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+    updateConfig({ apiKeys: { ...config.load().apiKeys, [provider]: setup.sealKey(clean) } });
+    return { ok: true };
+  });
+  ipcMain.on('stt:folder', openWhisperFolder);
+  ipcMain.handle('agent:start', (_e, task) => startAgent(task));
+  ipcMain.on('agent:stop', stopAgent);
+  // a message sent for you in a chat app (messaging.js), behind a button in her chat
+  ipcMain.handle('msg:send', async (_e, req) => {
+    if (process.platform !== 'win32') return { ok: false, code: 'unsupported' };
+    if (pcRun || messageBusy) return { ok: false, code: 'busy' };
+    const { app: chatApp, name, text } = req || {};
+    messageBusy = true;
+    const input = new Input();
+    try {
+      return await messaging.send({ app: chatApp, name, text }, {
+        input,
+        launchApp: async (wanted) => {
+          const item = await launch.find(wanted).catch(() => null);
+          if (item) await launch.launch(item).catch(() => {});
+        },
+      });
+    } catch (err) {
+      return { ok: false, code: 'failed', error: err.message };
+    } finally {
+      input.stop();
+      messageBusy = false;
+    }
+  });
+  // the microphones her window can see (it alone can list them): for her menu's Microphone source
+  ipcMain.on('mic:devices', (_e, list) => {
+    if (!Array.isArray(list)) return;
+    micDevices = list.slice(0, 20).filter((d) => d && typeof d.id === 'string').map((d) => ({ id: d.id.slice(0, 300), label: String(d.label || '').slice(0, 80) }));
+    rebuildTray();
+  });
   // setting her up with buttons (setup.js): Ollama and a model, or a key, or an address
   const progress = (payload) => overlay?.webContents.send('setup:progress', payload);
   let pulling = null; // AbortController of the model being fetched
@@ -852,6 +1079,7 @@ function registerIpc() {
     return item && { ...item, risky: launch.risky(item) }; // a program or a script: behind a button
   });
   ipcMain.handle('apps:youtube', (_e, query) => launch.youtube(query).catch(() => null));
+  ipcMain.handle('apps:watch', (_e, req) => launch.watch(req).catch(() => null));
   ipcMain.handle('apps:roblox', (_e, query) => launch.roblox(query).catch(() => null));
   // your files (files.js): a search, opening what it found, a screenshot, a search on the web
   ipcMain.handle('files:search', (_e, query) => files.search(query).catch(() => []));
@@ -1050,6 +1278,7 @@ function main() {
   app.whenReady().then(() => {
     if (!['codex', 'claude'].includes(config.load().assistant)) config.save({ assistant: activeAssistant().id });
     serveProtocol();
+    guardPermissions();
     registerIpc();
     createOverlay();
     createTray();
@@ -1069,6 +1298,8 @@ function main() {
       onDebug: DEV ? debugHandler : null,
     });
     globalShortcut.register('Control+Alt+C', () => toggleVisible());
+    registerMicKey();
+    globalShortcut.register('Control+Alt+X', stopAgent); // stops what she's doing on the PC, wherever you are
     llm.restoreClaude(readMemory().claude);
     refreshModels(); // for her menu's model list
     setTimeout(() => launch.launchables().catch(() => {}), 20000); // what she can open, before you ask
@@ -1088,6 +1319,8 @@ function main() {
   });
 
   app.on('will-quit', () => {
+    stopAgent();
+    pcInput?.stop();
     globalShortcut.unregisterAll();
     windowWatch?.stop();
   });
