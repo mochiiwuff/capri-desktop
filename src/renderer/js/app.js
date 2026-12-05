@@ -6,6 +6,7 @@ import { Voice } from './voice.js';
 import { Brain } from './brain.js';
 import { Guide } from './guide.js';
 import { Mission } from './mission.js';
+import { Ears } from './ears.js';
 import { Chat } from './chat.js';
 import { Setup } from './setup.js';
 import { Custom } from './custom.js';
@@ -239,6 +240,10 @@ async function boot() {
   // taking care of your PC from her chat (care.js): what slows it, room, startup, updates, sound,
   // devices, windows, setups, game mode, the internet
   chat.care = new Care({ chat, host, panel, brain, capri });
+  chat.onVoiceSetup = () => setup.voice();
+  // Her ears outside the chat: her shortcut, her name, the microphone list, shrinking when idle (ears.js)
+  const ears = new Ears({ host, chat, voice, brain, capri, panel });
+  ears.start();
   setup.onReady = () => chat.start();
   // What she calls you, how she is, your lines, what she remembers (custom.js)
   const custom = new Custom({ guide, host, brain, capri, voice });
@@ -681,6 +686,12 @@ async function boot() {
         break;
       case 'setupChat': // "Set it up with her" in her menu's AI model
         setup.chat();
+        break;
+      case 'listen': // her shortcut (Microphone in her menu): even put away, she comes out and listens
+        chat.listen();
+        break;
+      case 'setupVoice': // "Set up voice with her" in her menu's Microphone
+        setup.voice();
         break;
       case 'setupKey': // "API key or address" in her menu's AI model, or a service picked there that needs one
         setup.key();

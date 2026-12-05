@@ -192,6 +192,50 @@ export class Setup {
   }
 
   // A service with no key needed (Pollinations): tried, then ready.
+  // "Set up voice" (her menu's Microphone, or the button in her chat): a Whisper key, or whisper.cpp
+  // on this PC. The key is kept for her ears only: who answers her chat doesn't change.
+  async voice() {
+    let ready = false;
+    await this.guide.scene(async () => {
+      const t = this.t;
+      const v = t.voice;
+      const id = await this.guide.ask({
+        face: 'smug',
+        line: v.need,
+        quote: v.needHow,
+        actions: [{ id: 'groq', label: 'Groq', primary: true }, { id: 'gemini', label: 'Gemini' }, { id: 'openai', label: 'OpenAI' }, { id: 'local', label: v.local }, { id: 'later', label: t.later }],
+      });
+      if (id === 'groq' || id === 'gemini' || id === 'openai') {
+        ready = await this.voiceKey(id);
+      } else if (id === 'local') {
+        this.host.sttFolder();
+        await this.guide.ask({ face: 'look', line: v.localLine, quote: v.localHow, actions: [{ id: 'ok', label: t.ok, primary: true }] });
+      }
+      if (ready) await this.guide.ask({ kind: 'done', face: 'laugh', line: v.ready, quote: v.readyHow, actions: [{ id: 'ok', label: t.ok, primary: true }] });
+    });
+    if (ready) this.onReady?.();
+  }
+
+  async voiceKey(provider, error = '') {
+    const t = this.t;
+    const got = await this.guide.askText({
+      face: error ? 'wide' : 'look',
+      line: fmt(t.paste, { name: NAMES[provider] }),
+      quote: error ? `${t.keyBad} ${error}` : t.pasteHow,
+      secret: true,
+      placeholder: t.placeholder,
+      tag: t.keyTag,
+      note: t.keyNote,
+      actions: [{ id: 'page', label: t.where }, { id: 'other', label: t.back }],
+      onAction: (id) => id === 'page' && (this.host.keyPage(provider), true),
+    });
+    if (got?.action === 'other') return false;
+    if (!got?.text) return false;
+    this.working(t.checking);
+    const res = await this.host.sttKey(provider, got.text);
+    return res.ok ? true : this.voiceKey(provider, res.error);
+  }
+
   async use(provider) {
     this.working(this.t.checking);
     const res = await this.host.useProvider({ provider });

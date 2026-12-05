@@ -31,6 +31,18 @@ const DEFAULTS = {
   theme: 'nightcity', // her windows: 'nightcity' (the cyberpunk.net HUD) or 'classic' (her first ones, violet)
   motion: 'auto',    // her animations: 'auto' (like Windows' animation effects), 'full' or 'reduced'
   motionAsked: false, // she asked once, Windows' animations being off, whether to move anyway
+  pcMode: 'simple',  // what she may do on the PC: 'simple' (open apps, music) or 'full' (also see the screen, click, type, play)
+  agentMax: 80,      // most steps she takes for one thing you asked in full mode
+  agentWatchMouse: true, // she stops when you take the mouse back
+  micId: '',         // the microphone she listens with ('' = the one Windows picks)
+  micAuto: true,     // what you say is sent to her as soon as you stop talking (off: it lands in the text box)
+  micHotkey: '',     // a global shortcut that opens her ears, even when she's put away (an Electron accelerator, '' = none)
+  micWake: false,    // the mic stays open and she acts when she hears "Capri" (kept on this PC, unless wakeOnline)
+  wakeOnline: false, // allows that to go through the online service (it then sends everything she hears)
+  idleStow: 0,       // minutes without her speaking before she shrinks into her biochip (0 = never)
+  sttEngine: 'auto', // who turns your voice into text: 'online' (Groq / OpenAI Whisper), 'local' (whisper.cpp), or 'auto'
+  sttBinary: null,   // whisper.cpp's whisper-cli, when it isn't in her whisper folder
+  sttModel: null,    // a ggml-*.bin model, same
   render: 'auto',   // how her window is drawn: 'auto', 'gl' (OpenGL) or 'software' (no graphics card), for PCs that show it black
   follow: true,      // with several screens, she follows the pointer to the one you're on
   jealous: true,     // she gets jealous when she sees you on another AI (bond.js)
