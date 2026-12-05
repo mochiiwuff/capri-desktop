@@ -110,8 +110,39 @@ function pickEpisode(videos, { episode, series, channel }) {
   return best;
 }
 
-// { id, title, channel } of the video to play, or null. req: { query, channel, latest, episode, series }
+// The episode number a title carries ("Ep 6", "#6", "épisode 6", "Partie 6"), or 0
+const EP_TOKEN = /(?:^|[\s\-–—|:(\[])(?:ep(?:isode|isodio)?\.?|épisode|part(?:ie|e)?|folge|#|эпизод|серия)\s*0*(\d{1,3})(?=$|[\s\-–—|:)\].!,])/i;
+const episodeOf = (title) => Number(EP_TOKEN.exec(String(title || ''))?.[1] || 0);
+// The series a title belongs to: what comes before its episode number ("ARK - Ep 6 - Le dino" -> "ARK")
+function seriesOf(title) {
+  const t = String(title || '');
+  const m = EP_TOKEN.exec(t);
+  if (!m) return '';
+  const before = t.slice(0, m.index).replace(/[\s\-–—|:([]+$/, '').trim();
+  return before || t.slice(m.index + m[0].length).replace(/^[\s\-–—|:)\]]+/, '').trim();
+}
+const describe = (v) => v && { ...v, episode: episodeOf(v.title), series: seriesOf(v.title) };
+
+// A free description ("bob lennon la cité des sables"): the listed video that holds the most of its words
+// in its title and channel name, YouTube's own order breaking ties
+function pickBest(videos, query) {
+  const words = [...new Set(norm(query).split(' ').filter((w) => w.length > 1))];
+  let best = null;
+  videos.slice(0, 12).forEach((v, i) => {
+    const hay = norm(`${v.title} ${v.channel}`);
+    const score = words.filter((w) => hay.includes(w)).reduce((n, w) => n + Math.min(w.length, 5), 0) - (v.live ? 3 : 0) - i * 0.01;
+    if (!best || score > best.score) best = { ...v, score };
+  });
+  return best;
+}
+
+// { id, title, channel, episode, series } of the video to play, or null.
+// req: { query, channel, latest, episode, series }
 async function find(req, fetchFn = fetch) {
+  return describe(await locate(req, fetchFn));
+}
+
+async function locate(req, fetchFn) {
   const { channel: asked = '', latest = false, episode = 0, series = '' } = req;
   const query = String(req.query || [series, asked].filter(Boolean).join(' ')).trim().slice(0, 200);
   if (latest && asked) {
@@ -126,7 +157,7 @@ async function find(req, fetchFn = fetch) {
     return null;
   }
   const { videos } = await search(query, fetchFn);
-  return videos[0] || null;
+  return pickBest(videos, query);
 }
 
-module.exports = { find, pickEpisode, listed, pageData, channelOf, latestOf, norm };
+module.exports = { find, pickEpisode, pickBest, episodeOf, seriesOf, listed, pageData, channelOf, latestOf, norm };

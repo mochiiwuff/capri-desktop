@@ -239,11 +239,22 @@ async function music(query) {
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 const VIDEO = /"videoRenderer":\{"videoId":"([\w-]{11})"[\s\S]*?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"/;
 
+async function openVideo(video, search) {
+  await shell.openExternal(`https://www.youtube.com/watch?v=${video.id}`);
+  return { title: video.title, channel: video.channel, episode: video.episode, series: video.series };
+}
+
 async function youtube(query) {
   const q = String(query || '').trim().slice(0, 200);
   if (!q) return null;
   const search = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
   let video = null;
+  try {
+    const best = await videos.find({ query: q });
+    if (best) return openVideo(best, search);
+  } catch {
+    // fall back on the first result below
+  }
   try {
     const res = await fetch(search, {
       // the consent cookie skips Europe's cookie page, which would hide the results
@@ -264,16 +275,17 @@ async function youtube(query) {
 async function watch(req) {
   const clip = (s, n) => String(s || '').trim().slice(0, n);
   const ask = { channel: clip(req?.channel, 80), series: clip(req?.series, 120), latest: Boolean(req?.latest), episode: Math.max(0, Math.min(999, Number(req?.episode) || 0)) };
-  if (!ask.channel && !ask.series) return null;
+  ask.query = clip(req?.query, 200);
+  if (!ask.channel && !ask.series && !ask.query) return null;
   let video = null;
   try {
     video = await videos.find(ask);
   } catch {
     // offline or YouTube changed its page
   }
-  const q = [ask.series, ask.channel, ask.episode ? `episode ${ask.episode}` : ''].filter(Boolean).join(' ');
+  const q = ask.query || [ask.series, ask.channel, ask.episode ? `episode ${ask.episode}` : ''].filter(Boolean).join(' ');
   await shell.openExternal(video ? `https://www.youtube.com/watch?v=${video.id}` : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
-  return { title: video?.title || null };
+  return video ? { title: video.title, channel: video.channel, episode: video.episode, series: video.series } : { title: null };
 }
 
 // A Roblox game by its name ("steal a brain rot"): the first one Roblox's own search gives, started

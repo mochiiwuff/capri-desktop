@@ -10,6 +10,17 @@ const TAIL = /\s+(?:sur|on|en|no|na|в)\s+youtube\s*[.!?]*$|\s+youtube\s*[.!?]*$
 
 const clean = (s) => s.replace(TAIL, '').replace(/^(?:la |le |l['’]|the |une? |chaîne |channel |canal |la chaîne )+/i, '').replace(/[«»“”"]/g, '').trim();
 
+// "put on the next episode", "l'épisode précédent": +1, -1, or 0
+const NEXT = /(?:[ée]pisode|epis[óo]dio|ep\b|vid[ée]o|v[ií]deo|эпизод|серию|серия)\s+(?:suivant|prochain|d['’]apr[eè]s|next|following|siguiente|pr[óo]ximo|seguinte|следующ\w*)|(?:next|siguiente|prochain|suivant|pr[óo]ximo|seguinte|следующ\w*)\s+(?:[ée]pisode|epis[óo]dio|ep\b|vid[ée]o|v[ií]deo|эпизод|серию|серия)/i;
+const PREV = /(?:[ée]pisode|epis[óo]dio|ep\b|vid[ée]o|v[ií]deo|эпизод|серию|серия)\s+(?:pr[ée]c[ée]dent|previous|anterior|предыдущ\w*)|(?:previous|anterior|pr[ée]c[ée]dent|предыдущ\w*)\s+(?:[ée]pisode|epis[óo]dio|ep\b|vid[ée]o|v[ií]deo|эпизод|серию|серия)/i;
+export function parseStep(text) {
+  const s = String(text || '');
+  return NEXT.test(s) ? 1 : PREV.test(s) ? -1 : 0;
+}
+
+// "mets la vidéo bob lennon la cité des sables": a video described freely, to be searched
+const ANY = /(?:la |le |une? |the |a |some )?(?:vid[ée]o|v[ií]deo|film|s[ée]rie|serie|видео)\s+(?:de |du |d['’]|of |by |from |sur |on |: ?)?(.{3,120})$/i;
+
 export function parseWatch(text) {
   const s = String(text || '').trim();
   if (!VERB.test(s) || s.split(/\s+/).length > 30) return null;
@@ -32,5 +43,7 @@ export function parseWatch(text) {
     const channel = cut > 0 ? clean(rest.slice(cut + len)) : '';
     return series ? { latest: false, channel, episode: Number(ep[1]), series: clean(series) } : null;
   }
-  return null;
+  const any = ANY.exec(s)?.[1];
+  const query = any && clean(any);
+  return query && !parseStep(s) && !/^(?:suivant|pr[ée]c[ée]dent|prochain|next|previous|siguiente|anterior|pr[óo]ximo|seguinte)/i.test(query) ? { latest: false, channel: '', episode: 0, series: '', query } : null;
 }

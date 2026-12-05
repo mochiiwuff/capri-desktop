@@ -50,3 +50,32 @@ test('find: the latest video comes from the channel page, not the search', async
   assert.equal(v.id, 'new');
   assert.equal(v.channel, 'Bob Lennon');
 });
+
+test('parseStep and free descriptions', async () => {
+  const { parseStep, parseWatch } = await import('../src/renderer/js/watch.js');
+  assert.equal(parseStep("mets moi l'épisode suivant"), 1);
+  assert.equal(parseStep('play the next episode'), 1);
+  assert.equal(parseStep('pon el siguiente episodio'), 1);
+  assert.equal(parseStep("l'épisode précédent"), -1);
+  assert.equal(parseStep('mets de la musique'), 0);
+  assert.deepEqual(parseWatch('mets la vidéo bob lennon la cité des sables'), { latest: false, channel: '', episode: 0, series: '', query: 'bob lennon la cité des sables' });
+  assert.equal(parseWatch("mets la vidéo suivante"), null);
+});
+
+test('episodeOf and seriesOf read a title', () => {
+  const { episodeOf, seriesOf } = require('../src/main/video');
+  assert.equal(episodeOf('ARK Survival Evolved - Ep 6 - Le dino'), 6);
+  assert.equal(episodeOf('Minecraft #12'), 12);
+  assert.equal(episodeOf('Épisode 3 : La cité'), 3);
+  assert.equal(episodeOf('La cité des sables'), 0);
+  assert.equal(seriesOf('ARK Survival Evolved - Ep 6 - Le dino'), 'ARK Survival Evolved');
+});
+
+test('find: a free description picks the video that holds the most of its words', async () => {
+  const pages = { 'results?search_query': html([video('x', 'Bob Lennon reagit', 'Autre'), video('y', 'La cité des sables - Bob Lennon', 'Bob Lennon'), video('z', 'Sables', 'Truc')]) };
+  const v = await find({ query: 'bob lennon la cité des sables' }, fakeFetch(pages));
+  assert.equal(v.id, 'y');
+  const ep = await find({ query: 'ark', channel: 'furious jumper', series: 'ark', episode: 6 }, fakeFetch({ 'results?search_query': html([video('e', 'ARK - Ep 6 - Le dino', 'Furious Jumper')]) }));
+  assert.equal(ep.episode, 6);
+  assert.equal(ep.series, 'ARK');
+});

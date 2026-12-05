@@ -96,7 +96,7 @@ export const LINES = {
       // ouvrir une appli ou un jeu, la musique, un site
       openIt: 'Ouvrir {app}', opened: '{app} : c’est parti.', notInstalled: 'Je ne trouve pas « {app} » sur ton PC.',
       music: 'Je cherche « {song} » sur Spotify.', siteIt: 'Ouvrir {site}', siteOpened: '{site} : ouvert.',
-      youtube: 'C’est parti : {title}.', youtubeSearch: 'Je te cherche « {song} » sur YouTube.', watchNone: 'Je n’ai pas trouvé de vidéo récente pour « {song} », je t’ouvre la recherche.', watchNoEp: 'Je n’ai pas trouvé l’épisode {n} de « {song} », je t’ouvre la recherche.',
+      youtube: 'C’est parti : {title}.', youtubeSearch: 'Je te cherche « {song} » sur YouTube.', watchNoNext: 'Je ne sais pas de quel épisode tu parles : je n’ai rien lancé de ce genre avant.', watchNone: 'Je n’ai pas trouvé de vidéo récente pour « {song} », je t’ouvre la recherche.', watchNoEp: 'Je n’ai pas trouvé l’épisode {n} de « {song} », je t’ouvre la recherche.',
       web: 'Je cherche « {query} » sur Google.',
       robloxPlay: 'Je te lance {game} sur Roblox.', robloxPage: '{game} : je t’ouvre sa page Roblox.', robloxNone: 'Je ne trouve pas « {game} » sur Roblox.',
       filesFound: 'J’ai trouvé {count} fichiers : {list}.', fileFound: 'Trouvé : {list}.', filesNone: 'Rien trouvé pour « {query} » sur ton PC.',
@@ -555,7 +555,7 @@ export const LINES = {
       // opening an app or a game, the music, a website
       openIt: 'Open {app}', opened: '{app}: on it.', notInstalled: 'I can’t find “{app}” on your PC.',
       music: 'Looking up “{song}” on Spotify.', siteIt: 'Open {site}', siteOpened: '{site}: open.',
-      youtube: 'Here you go: {title}.', youtubeSearch: 'Looking up “{song}” on YouTube.', watchNone: 'I couldn’t find a latest video for “{song}”, here is the search.', watchNoEp: 'I couldn’t find episode {n} of “{song}”, here is the search.',
+      youtube: 'Here you go: {title}.', youtubeSearch: 'Looking up “{song}” on YouTube.', watchNoNext: 'I don’t know which episode you mean: I haven’t put on anything like that before.', watchNone: 'I couldn’t find a latest video for “{song}”, here is the search.', watchNoEp: 'I couldn’t find episode {n} of “{song}”, here is the search.',
       web: 'Searching “{query}” on Google.',
       robloxPlay: 'Starting {game} on Roblox for you.', robloxPage: '{game}: opening its Roblox page.', robloxNone: 'Can’t find “{game}” on Roblox.',
       filesFound: 'Found {count} files: {list}.', fileFound: 'Found it: {list}.', filesNone: 'Nothing for “{query}” on your PC.',
@@ -1010,7 +1010,7 @@ export const LINES = {
       // abrir una app o un juego, la música, una web
       openIt: 'Abrir {app}', opened: '{app}: en marcha.', notInstalled: 'No encuentro «{app}» en tu PC.',
       music: 'Busco «{song}» en Spotify.', siteIt: 'Abrir {site}', siteOpened: '{site}: abierta.',
-      youtube: 'Ahí va: {title}.', youtubeSearch: 'Te busco «{song}» en YouTube.', watchNone: 'No encontré un vídeo reciente de «{song}», te abro la búsqueda.', watchNoEp: 'No encontré el episodio {n} de «{song}», te abro la búsqueda.',
+      youtube: 'Ahí va: {title}.', youtubeSearch: 'Te busco «{song}» en YouTube.', watchNoNext: 'No sé de qué episodio hablas: antes no puse nada así.', watchNone: 'No encontré un vídeo reciente de «{song}», te abro la búsqueda.', watchNoEp: 'No encontré el episodio {n} de «{song}», te abro la búsqueda.',
       web: 'Busco «{query}» en Google.',
       robloxPlay: 'Te lanzo {game} en Roblox.', robloxPage: '{game}: te abro su página de Roblox.', robloxNone: 'No encuentro «{game}» en Roblox.',
       filesFound: 'Encontré {count} archivos: {list}.', fileFound: 'Encontrado: {list}.', filesNone: 'Nada para «{query}» en tu PC.',
@@ -1464,7 +1464,7 @@ export const LINES = {
       // abrir um app ou um jogo, a música, um site
       openIt: 'Abrir {app}', opened: '{app}: abrindo.', notInstalled: 'Não acho “{app}” no seu PC.',
       music: 'Procurando “{song}” no Spotify.', siteIt: 'Abrir {site}', siteOpened: '{site}: aberto.',
-      youtube: 'Lá vai: {title}.', youtubeSearch: 'Vou procurar “{song}” no YouTube.', watchNone: 'Não achei um vídeo recente de “{song}”, abro a pesquisa.', watchNoEp: 'Não achei o episódio {n} de “{song}”, abro a pesquisa.',
+      youtube: 'Lá vai: {title}.', youtubeSearch: 'Vou procurar “{song}” no YouTube.', watchNoNext: 'Não sei de que episódio você fala: não coloquei nada assim antes.', watchNone: 'Não achei um vídeo recente de “{song}”, abro a pesquisa.', watchNoEp: 'Não achei o episódio {n} de “{song}”, abro a pesquisa.',
       web: 'Procurando “{query}” no Google.',
       robloxPlay: 'Tô abrindo {game} no Roblox.', robloxPage: '{game}: abrindo a página no Roblox.', robloxNone: 'Não achei “{game}” no Roblox.',
       filesFound: 'Achei {count} arquivos: {list}.', fileFound: 'Achei: {list}.', filesNone: 'Nada pra “{query}” no seu PC.',
@@ -1918,7 +1918,7 @@ export const LINES = {
       // открыть приложение или игру, музыка, сайт
       openIt: 'Открыть {app}', opened: '{app}: запускаю.', notInstalled: 'Не нахожу «{app}» на твоём ПК.',
       music: 'Ищу «{song}» в Spotify.', siteIt: 'Открыть {site}', siteOpened: '{site}: открыт.',
-      youtube: 'Держи: {title}.', youtubeSearch: 'Ищу «{song}» на YouTube.', watchNone: 'Не нашла свежего видео «{song}», открываю поиск.', watchNoEp: 'Не нашла серию {n} «{song}», открываю поиск.',
+      youtube: 'Держи: {title}.', youtubeSearch: 'Ищу «{song}» на YouTube.', watchNoNext: 'Не знаю, какой эпизод ты имеешь в виду: раньше я ничего такого не включала.', watchNone: 'Не нашла свежего видео «{song}», открываю поиск.', watchNoEp: 'Не нашла серию {n} «{song}», открываю поиск.',
       web: 'Ищу «{query}» в Google.',
       robloxPlay: 'Запускаю {game} в Roblox.', robloxPage: '{game}: открываю страницу в Roblox.', robloxNone: 'Не нахожу «{game}» в Roblox.',
       filesFound: 'Нашла файлов: {count}. {list}.', fileFound: 'Нашла: {list}.', filesNone: 'По запросу «{query}» на твоём ПК ничего.',

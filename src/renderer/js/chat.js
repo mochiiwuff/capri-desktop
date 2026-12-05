@@ -10,7 +10,7 @@ import { ASSISTANT_NAMES } from './lines.js';
 import { parseReminder, parseWhen, clock } from './reminders.js';
 import { Mic } from './mic.js';
 import { parseSend, parseSendTag } from './dm.js';
-import { parseWatch } from './watch.js';
+import { parseWatch, parseStep } from './watch.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
 const KEEP = 60;     // messages she remembers across restarts (memory.json)
@@ -674,6 +674,8 @@ export class Chat {
       const then = THEN_FOLDER.test(text) ? 'folder' : THEN_OPEN.test(text) ? 'open' : null;
       if (query || exts.length) return { kind: 'files', query, exts, then };
     }
+    const step = this.lastWatch && parseStep(text); // "the next episode": of what she played last
+    if (step) return { kind: 'step', step };
     const media = MEDIA_ASK.find(([, re]) => re.test(text))?.[0];
     if (media && (count <= 5 || MUSIC_WORD.test(text))) return { kind: 'media', action: media };
     const song = SPOTIFY_ASK.exec(text)?.[1];
@@ -892,6 +894,7 @@ export class Chat {
     }
     if (asked.kind === 'youtube') return this.youtube(asked.song);
     if (asked.kind === 'watch') return this.watch(asked);
+    if (asked.kind === 'step') return this.step(asked.step);
     if (asked.kind === 'roblox') {
       this.zap();
       const res = await this.host.roblox(asked.game);
@@ -959,12 +962,26 @@ export class Chat {
     return item.kind === 'known' ? this.t.folders[item.id] || item.name : item.name;
   }
 
+  // What she just put on, to find "the next episode" of it
+  remember_watch(res) {
+    if (res?.title) this.lastWatch = { title: res.title, channel: res.channel || '', series: res.series || '', episode: res.episode || 0 };
+  }
+
+  // "The next episode" / "the previous one": the same series and channel, one number further
+  async step(by) {
+    const last = this.lastWatch;
+    const n = (last?.episode || 0) + by;
+    if (!last?.episode || n < 1 || !(last.series || last.channel)) return { line: this.t.watchNoNext, face: 'aside' };
+    return this.watch({ latest: false, channel: last.channel, series: last.series, episode: n });
+  }
+
   // The video you described ("the latest of Bob Lennon", "episode 6 of …"): found on YouTube, opened in your browser.
   async watch(req) {
     this.zap();
     const what = req.latest ? req.channel : [req.series, req.channel].filter(Boolean).join(' ');
     const res = await this.host.watch(req);
     if (!res) return null;
+    this.remember_watch(res);
     if (res.title) return { line: fmt(this.t.youtube, { title: res.title }), face: 'laugh' };
     return { line: fmt(req.latest ? this.t.watchNone : this.t.watchNoEp, { song: what, n: req.episode }), face: 'aside' };
   }
@@ -974,6 +991,7 @@ export class Chat {
     this.zap();
     const res = await this.host.youtube(song);
     if (!res) return null;
+    this.remember_watch(res);
     return { line: res.title ? fmt(this.t.youtube, { title: res.title }) : fmt(this.t.youtubeSearch, { song }), face: 'laugh' };
   }
 
