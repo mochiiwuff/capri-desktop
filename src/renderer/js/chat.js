@@ -10,6 +10,7 @@ import { ASSISTANT_NAMES } from './lines.js';
 import { parseReminder, parseWhen, clock } from './reminders.js';
 import { Mic } from './mic.js';
 import { parseSend, parseSendTag } from './dm.js';
+import { parseWatch } from './watch.js';
 
 const REMEMBER = 20; // messages she has in mind when answering
 const KEEP = 60;     // messages she remembers across restarts (memory.json)
@@ -677,6 +678,8 @@ export class Chat {
     if (media && (count <= 5 || MUSIC_WORD.test(text))) return { kind: 'media', action: media };
     const song = SPOTIFY_ASK.exec(text)?.[1];
     if (song) return { kind: 'music', song };
+    const watch = parseWatch(text); // "the latest video of Bob Lennon", "episode 6 of … by …"
+    if (watch) return { kind: 'watch', ...watch };
     const video = YOUTUBE_ASK.exec(text)?.[1];
     if (video) return { kind: 'youtube', song: songOf(video) };
     const app = this.askedToClose(text);
@@ -888,6 +891,7 @@ export class Chat {
       return (await this.host.music(asked.song)) ? { line: fmt(t.music, { song: asked.song }), face: 'laugh' } : null;
     }
     if (asked.kind === 'youtube') return this.youtube(asked.song);
+    if (asked.kind === 'watch') return this.watch(asked);
     if (asked.kind === 'roblox') {
       this.zap();
       const res = await this.host.roblox(asked.game);
@@ -953,6 +957,16 @@ export class Chat {
   // how she calls it: a folder like Downloads in her words, anything else by its name
   nameOf(item) {
     return item.kind === 'known' ? this.t.folders[item.id] || item.name : item.name;
+  }
+
+  // The video you described ("the latest of Bob Lennon", "episode 6 of …"): found on YouTube, opened in your browser.
+  async watch(req) {
+    this.zap();
+    const what = req.latest ? req.channel : [req.series, req.channel].filter(Boolean).join(' ');
+    const res = await this.host.watch(req);
+    if (!res) return null;
+    if (res.title) return { line: fmt(this.t.youtube, { title: res.title }), face: 'laugh' };
+    return { line: fmt(req.latest ? this.t.watchNone : this.t.watchNoEp, { song: what, n: req.episode }), face: 'aside' };
   }
 
   // The song itself on YouTube (the right video, not a search), in your browser.
